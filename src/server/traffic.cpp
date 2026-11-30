@@ -3,6 +3,7 @@
 
 #include <openssl/rand.h>
 
+#include <algorithm>
 #include <mutex>
 #include <unordered_map>
 
@@ -75,6 +76,9 @@ std::vector<TrafficRow> trafficSnapshot() {
         row.conns = kv.second->conns.load(std::memory_order_relaxed);
         rows.push_back(std::move(row));
     }
+    std::sort(rows.begin(), rows.end(), [](const TrafficRow& a, const TrafficRow& b) {
+        return a.uuid < b.uuid;
+    });
     return rows;
 }
 

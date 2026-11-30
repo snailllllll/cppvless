@@ -32,7 +32,7 @@ cat > /tmp/vless/config.json <<CFG
   "users": [{"uuid": "${UUID}", "name": "test"}]
 }
 CFG
-VLESS_NO_AUTO_HOST=1 ./build/src/vless_server --config /tmp/vless/config.json &
+VLESS_NO_AUTO_HOST=1 ./build/src/vless_server --config /tmp/vless/config.json --admin-port 19090 &
 SERVER_PID=$!
 sleep 2
 
@@ -50,6 +50,43 @@ VLESS_TEST_UUID=$UUID python3 tests/vless_http_test.py \
 echo "== test 3: vless tls =="
 VLESS_TEST_UUID=$UUID python3 tests/vless_tls_test.py \
   127.0.0.1:8848 127.0.0.1:18080
+
+echo "== test 4: loopback admin /v1/stats & /metrics =="
+VLESS_TEST_UUID=$UUID python3 - <<'PY'
+import json
+import os
+import re
+import urllib.request
+
+uuid = os.environ["VLESS_TEST_UUID"]
+
+with urllib.request.urlopen("http://127.0.0.1:19090/v1/stats", timeout=3) as resp:
+    assert resp.status == 200
+    assert resp.headers.get("Content-Type", "").startswith("application/json")
+    stats = json.loads(resp.read().decode())
+
+gen = stats.get("generation", "")
+assert gen and gen != "unknown", f"bad generation: {stats}"
+rows = {u["uuid"]: u for u in stats.get("users", [])}
+assert uuid in rows, f"uuid missing in stats: {rows}"
+assert rows[uuid]["up"] > 0 and rows[uuid]["down"] > 0, f"expected positive traffic: {rows[uuid]}"
+assert rows[uuid]["conns"] == 0, f"expected 0 open conns after tests: {rows[uuid]}"
+
+with urllib.request.urlopen("http://127.0.0.1:19090/metrics", timeout=3) as resp:
+    assert resp.status == 200
+    ctype = resp.headers.get("Content-Type", "")
+    assert "text/plain" in ctype and "version=0.0.4" in ctype, f"unexpected content-type: {ctype}"
+    body = resp.read().decode()
+
+assert "# TYPE vless_user_bytes_total counter" in body, body
+assert "# TYPE vless_user_connections gauge" in body, body
+assert "# TYPE vless_process_info gauge" in body, body
+assert f'vless_user_bytes_total{{uuid="{uuid}",direction="receive"}} {rows[uuid]["up"]}\n' in body, body
+assert f'vless_user_bytes_total{{uuid="{uuid}",direction="transmit"}} {rows[uuid]["down"]}\n' in body, body
+assert f'vless_user_connections{{uuid="{uuid}"}} 0\n' in body, body
+assert f'vless_process_info{{generation="{gen}"}} 1\n' in body, body
+print(f"metrics check OK: gen={gen} up={rows[uuid]['up']} down={rows[uuid]['down']}")
+PY
 
 echo "== ALL TESTS PASSED =="
 kill "$SERVER_PID" "$TARGET_PID"

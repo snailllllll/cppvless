@@ -17,7 +17,8 @@ namespace server {
 
 namespace {
 
-void respond(int fd, int code, const std::string& body) {
+void respond(int fd, int code, const std::string& body,
+             const std::string& contentType = "application/json") {
     const char* reason = "OK";
     if (code == 201) reason = "Created";
     else if (code == 400) reason = "Bad Request";
@@ -27,7 +28,7 @@ void respond(int fd, int code, const std::string& body) {
     else if (code == 500) reason = "Internal Server Error";
     std::ostringstream oss;
     oss << "HTTP/1.1 " << code << ' ' << reason
-        << "\r\nContent-Type: application/json\r\nContent-Length: " << body.size()
+        << "\r\nContent-Type: " << contentType << "\r\nContent-Length: " << body.size()
         << "\r\nConnection: close\r\n\r\n" << body;
     const std::string bytes = oss.str();
     size_t off = 0;
@@ -76,6 +77,23 @@ std::string jsonEscape(const std::string& s) {
             out.push_back('\\');
         }
         out.push_back(c);
+    }
+    return out;
+}
+
+std::string promLabelEscape(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (char c : s) {
+        if (c == '\\') {
+            out += "\\\\";
+        } else if (c == '"') {
+            out += "\\\"";
+        } else if (c == '\n') {
+            out += "\\n";
+        } else {
+            out.push_back(c);
+        }
     }
     return out;
 }
@@ -228,6 +246,9 @@ void AdminServer::handle(int fd) {
     if (!readRequest(fd, method, path, body)) {
         return;
     }
+    if (const size_t q = path.find('?'); q != std::string::npos) {
+        path.resize(q);
+    }
 
     if (method == "GET" && path == "/v1/stats") {
         std::ostringstream oss;
@@ -242,6 +263,29 @@ void AdminServer::handle(int fd) {
         }
         oss << "]}";
         respond(fd, 200, oss.str());
+        return;
+    }
+
+    if (method == "GET" && path == "/metrics") {
+        const auto rows = trafficSnapshot();
+        const std::string gen = promLabelEscape(trafficGeneration());
+        std::ostringstream oss;
+        oss << "# HELP vless_user_bytes_total Bytes relayed for one user since process start.\n"
+            << "# TYPE vless_user_bytes_total counter\n";
+        for (const auto& r : rows) {
+            const std::string u = promLabelEscape(r.uuid);
+            oss << "vless_user_bytes_total{uuid=\"" << u << "\",direction=\"receive\"} " << r.up << '\n'
+                << "vless_user_bytes_total{uuid=\"" << u << "\",direction=\"transmit\"} " << r.down << '\n';
+        }
+        oss << "# HELP vless_user_connections Open connections for one user.\n"
+            << "# TYPE vless_user_connections gauge\n";
+        for (const auto& r : rows) {
+            oss << "vless_user_connections{uuid=\"" << promLabelEscape(r.uuid) << "\"} " << r.conns << '\n';
+        }
+        oss << "# HELP vless_process_info Process epoch. One series, value is always 1.\n"
+            << "# TYPE vless_process_info gauge\n"
+            << "vless_process_info{generation=\"" << gen << "\"} 1\n";
+        respond(fd, 200, oss.str(), "text/plain; version=0.0.4; charset=utf-8");
         return;
     }
 
