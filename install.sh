@@ -260,10 +260,6 @@ if [ "${USE_DOCKER}" -eq 1 ]; then
   cp "${BIN_DIR}/vless_server" "${TMP_CTX}/"
   cat > "${TMP_CTX}/Dockerfile" <<'EOF'
 FROM ubuntu:22.04
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates \
-    liburing2 \
-    && rm -rf /var/lib/apt/lists/*
 COPY vless_server /usr/local/bin/vless_server
 RUN chmod +x /usr/local/bin/vless_server
 VOLUME ["/etc/vless"]

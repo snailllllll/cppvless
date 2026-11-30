@@ -44,12 +44,14 @@ jobs:
             cmake \
             liburing-dev \
             g++-12
+          sudo rm -f /usr/lib/*-linux-gnu/liburing.so* /lib/*-linux-gnu/liburing.so*
 
       - name: Configure CMake
         run: |
           cmake -B build \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_CXX_COMPILER=g++-12
+            -DCMAKE_CXX_COMPILER=g++-12 \
+            -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc"
 
       - name: Build
         run: |
